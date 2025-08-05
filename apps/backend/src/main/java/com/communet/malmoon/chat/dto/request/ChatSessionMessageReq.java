@@ -1,8 +1,14 @@
 package com.communet.malmoon.chat.dto.request;
 
-import lombok.Data;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.experimental.SuperBuilder;
 
-@Data
+@Getter
+@NoArgsConstructor
+@AllArgsConstructor
+@SuperBuilder
 public class ChatSessionMessageReq extends ChatMessageReq {
 	private String sessionId;
 }
