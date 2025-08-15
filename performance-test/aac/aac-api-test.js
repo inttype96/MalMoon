@@ -69,7 +69,7 @@ function loginAll(list) {
   return list.map(u => {
     const r = http.post(`${BASE_URL}/api/v1/auth/login`, JSON.stringify(u), {
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      responseType: 'text',z
+      responseType: 'text'
     });
 
     if (r.status < 200 || r.status >= 300) {
