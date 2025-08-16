@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
 import { Modal, Button, Form, Row, Col, Spinner, Card, Image, ProgressBar } from 'react-bootstrap';
 import './AacItemModal.css'; // Import the new CSS file
 import api from '../../api/axios';
@@ -11,6 +12,9 @@ const AacItemModal = ({ show, onHide, onSave, itemData, onGenerate }) => {
     
     const [isGenerating, setIsGenerating] = useState(false);
     const [aiGeneratedImage, setAiGeneratedImage] = useState(null);
+
+    const { user } = useAuth();
+    const token = user?.accessToken;
 
     // Pre-signed 테스트용 상태
     const [psBusy, setPsBusy] = useState(false);
@@ -105,6 +109,8 @@ const AacItemModal = ({ show, onHide, onSave, itemData, onGenerate }) => {
        setPsProgress(0);
        setPsResult(null);
  
+       const token = user?.accessToken;
+       const contentType = imageFile.type || 'application/octet-stream';
        const checksum = await sha256Base64(imageFile); // 없으면 null
  
        // 1) presign 발급
@@ -114,29 +120,47 @@ const AacItemModal = ({ show, onHide, onSave, itemData, onGenerate }) => {
             contentType: imageFile.type,
             size: imageFile.size,
             ...(checksum ? { checksumSha256Base64: checksum } : {})
-        });
+        }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 
        // 2) S3로 XHR PUT (진행률)
-       await new Promise((resolve, reject) => {
-         const xhr = new XMLHttpRequest();
-         xhr.open('PUT', presign.uploadUrl, true);
-         xhr.setRequestHeader('Content-Type', imageFile.type);
-         if (checksum) xhr.setRequestHeader('x-amz-checksum-sha256', checksum);
-         xhr.upload.onprogress = (e) => {
-           if (e.lengthComputable) setPsProgress(Math.round((e.loaded / e.total) * 100));
-         };
-         xhr.onload = () =>
-           (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`S3 오류 ${xhr.status}`));
-         xhr.onerror = () => reject(new Error('네트워크 오류'));
-         xhr.send(imageFile);
-       });
+    const etag = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', presign.uploadUrl, true);
+
+        // 👉 presign에 서명에 포함된 헤더들을 '똑같이' 전송
+        xhr.setRequestHeader('Content-Type', contentType);
+        if (checksum) xhr.setRequestHeader('x-amz-checksum-sha256', checksum);
+        xhr.setRequestHeader('x-amz-server-side-encryption', 'AES256'); // 중요!
+
+        xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) setPsProgress(Math.round((e.loaded / e.total) * 100));
+        };
+
+        xhr.onload = () => {
+            const ok = xhr.status >= 200 && xhr.status < 300;
+            if (!ok) {
+            console.log('S3 status:', xhr.status);
+            console.log('S3 headers:', xhr.getAllResponseHeaders());
+            console.log('S3 body:', xhr.responseText);
+            reject(new Error(`S3 오류 ${xhr.status}`));
+            return;
+            }
+            // S3가 반환한 ETag를 노출하려면 버킷 CORS에 ExposeHeaders에 "ETag"가 있어야 함
+            const etagHeader = xhr.getResponseHeader('ETag'); // 예: "abc123..."
+            resolve(etagHeader); // null이어도 confirm은 진행되지만, 있으면 검증에 더 안전
+        };
+
+        xhr.onerror = () => reject(new Error('네트워크 오류'));
+        xhr.send(imageFile);
+        });
  
        // 3) 업로드 확정 → DB 저장 + 짧은 조회 URL
         const { data: confirmed } = await api.post('/files/confirm', {
             key: presign.key,
-            contentType: imageFile.type,
-            size: imageFile.size
-        });
+            contentType,
+            size: imageFile.size,
+            etag,
+        }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
  
        setPsResult(confirmed);
        // 테스트 편의를 위해 미리보기에 확인 URL 표시(유효기간 짧음)
